@@ -1,0 +1,32 @@
+name: CI
+
+on:
+    push:
+        branches: [main]
+        tags: ['v*']
+    pull_request:
+
+jobs:
+    rust:
+        name: Rust (${{ matrix.toolchain }})
+        runs-on: ubuntu-latest
+        strategy:
+            fail-fast: false
+            matrix:
+                # The declared rust-version, and the newest stable.
+                toolchain: ['1.99', stable]
+        steps:
+            - uses: actions/checkout@v4
+            - uses: dtolnay/rust-toolchain@master
+              with:
+                  toolchain: ${{ matrix.toolchain }}
+                  components: rustfmt, clippy
+            - uses: Swatinem/rust-cache@v2
+            - run: cargo fmt --check
+            - run: cargo clippy --all-targets -- -D warnings
+            - run: cargo test
+            - run: cargo doc --no-deps
+              env:
+                  RUSTDOCFLAGS: -D warnings
+            - run: cargo publish --dry-run
+              if: matrix.toolchain == 'stable'
