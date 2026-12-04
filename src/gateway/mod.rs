@@ -6,8 +6,10 @@
 
 mod anthropic;
 mod chat;
+pub(crate) mod files;
 mod gemini;
 mod openai;
+pub(crate) mod stores;
 
 use laravel::http::client::{self, PendingRequest};
 use serde_json::Value;

@@ -14,8 +14,14 @@
 //! Every event of one prompt has the same `invocation`, so listeners can tell prompts apart. A
 //! listener's error fails the prompt.
 
+mod storage;
+
 use laravel::event::Event;
 
+pub use self::storage::{
+    AddingFileToStore, CreatingStore, FileAddedToStore, FileDeleted, FileRemovedFromStore, FileStored,
+    RemovingFileFromStore, StoreCreated, StoreDeleted, StoringFile,
+};
 use crate::{AgentResponse, Provider, ToolCall, ToolResult};
 
 /// A prompt is about to be sent.

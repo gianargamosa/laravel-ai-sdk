@@ -711,7 +711,7 @@ fn is_unavailable(error: &laravel::Error) -> bool {
     )
 }
 
-fn next_invocation() -> u64 {
+pub(crate) fn next_invocation() -> u64 {
     static INVOCATIONS: AtomicU64 = AtomicU64::new(1);
 
     INVOCATIONS.fetch_add(1, Ordering::Relaxed)

@@ -16,7 +16,7 @@ It covers the core of laravel/ai:
 - **Ten providers:** Anthropic, OpenAI, Gemini, DeepSeek, Azure OpenAI, Groq, Mistral, Ollama, OpenRouter, and xAI, behind one API.
 - **Test fakes:** `Ai::fake()` replies with canned text and records every prompt, so tests never call a provider.
 
-Image generation, audio, reranking, provider vector stores, and Amazon Bedrock aren't ported yet.
+Image generation, audio, reranking, and Amazon Bedrock aren't ported yet.
 
 ## Contents
 
@@ -30,6 +30,8 @@ Image generation, audio, reranking, provider vector stores, and Amazon Bedrock a
 - [Provider tools](#provider-tools)
 - [Structured output](#structured-output)
 - [Embeddings](#embeddings)
+- [Files](#files)
+- [Vector stores](#vector-stores)
 - [Streaming](#streaming)
 - [Broadcasting and queueing](#broadcasting-and-queueing)
 - [Middleware](#middleware)
@@ -489,6 +491,79 @@ A single request may also choose with `.provider(..)`, `.model(..)`, `.dimension
 
 `Ai::fake()` makes embeddings without a provider: by default a unit vector derived from each text, so equal texts get equal vectors. Pass `embed_using(|text| ..)` to choose them, such as to make two texts similar, and assert with `assert_embedded(|embedded| ..)`, `embedded()`, and `assert_nothing_embedded()`.
 
+## Files
+
+`ai::files` stores files with the provider, so a large document is uploaded once and then attached to prompts, or added to a [vector store](#vector-stores), by its id:
+
+```rust
+use ai::{Document, Image, Provider};
+
+let stored = ai::files::put(Document::from_path("manuals/router.pdf")).await?;
+let photo = Image::from_storage("photos/router.jpg").put().provider(Provider::Gemini).await?;
+
+let response = ai::agent("You answer questions about the router.")
+    .prompt("How do I reset it?")
+    .attachments([stored.document()])
+    .await?;
+
+let file = ai::files::get(&stored.id).await?;
+ai::files::delete(&stored.id).await?;
+```
+
+`put` takes any [attachment](#attachments): a path, a storage disk, a URL (fetched, then uploaded), bytes, a string with `Document::from_string`, or an upload with `Attachment::from_upload`. Name it with `.named("..")`; a nameless document is named after its type, such as `document.pdf`. A file given by id with `Document::from_id` is already stored, so `put` returns it as it is. `Attachment::put()` does the same as `ai::files::put`.
+
+A `StoredFile` has the provider's `id`, its `mime_type` when known, and the `provider`. `stored.document()` and `stored.image()` attach it to a prompt, the same as `Document::from_id(&stored.id)`.
+
+| Provider | Upload | Get and delete | Ids |
+| --- | --- | --- | --- |
+| OpenAI | `POST /files`, multipart, with the `user_data` purpose | `/files/{id}` | `file-…` |
+| Anthropic | `POST /files`, multipart | `/files/{id}` | `file_…` |
+| Gemini | Resumable upload to `/upload/v1beta/files` | `/files/{id}` | `files/…` |
+
+`AI_PROVIDER` picks the provider, unless a request chooses with `.provider(..)`. Other providers fail with `Error::UnsupportedFiles`. OpenAI keeps no file type, so `get` judges OpenAI's by the file's name.
+
+## Vector stores
+
+`ai::stores` creates the collections of files that the [`FileSearch`](#provider-tools) tool searches, for retrieval-augmented generation. A store's `id` is what `FileSearch` takes:
+
+```rust
+use ai::{Document, FileSearch, Tools};
+use std::time::Duration;
+
+let store = ai::stores::create("Knowledge Base")
+    .description("Product manuals.")
+    .expires_when_idle_for(Duration::from_secs(30 * 24 * 60 * 60))
+    .await?;
+
+let document = store
+    .add(Document::from_path("manuals/router.pdf"))
+    .metadata("product", "router")
+    .metadata("year", 2026)
+    .await?;
+
+let tools = Tools::new().provider_tool(FileSearch::new([&store.id]).filter("product", "router"));
+```
+
+`add` uploads a file that isn't stored yet, or takes one that is, with `Document::from_id(..)` or a `StoredFile`. It returns a `StoreDocument` with the document's `id` and the `file_id` it came from; keep both, since Gemini gives the document an id of its own. Metadata narrows searches with `FileSearch::filter`.
+
+```rust
+let store = ai::stores::get("vs_123").await?;
+
+store.file_counts;   // completed, pending, and failed
+store.ready;         // whether every file is indexed; `store.refresh()` checks again
+
+store.remove(&document).await?;               // the file stays stored
+store.remove(&document).delete_file().await?; // and delete the file too
+store.delete().await?;                        // or ai::stores::delete("vs_123")
+```
+
+| Provider | Stores | Ids | Notes |
+| --- | --- | --- | --- |
+| OpenAI | [Vector stores](https://platform.openai.com/docs/api-reference/vector-stores) | `vs_…` | A store is `ready` once its status is `completed`. |
+| Gemini | [File search stores](https://ai.google.dev/api/file-search/file-search-stores) | `fileSearchStores/…` | No description or expiry. `add` imports the file and waits for the import, polling every 5 seconds for up to 5 minutes. Deleting a store or document forces it, removing its chunks. |
+
+`AI_PROVIDER` picks the provider, unless `create`, `get`, or `delete` chooses with `.provider(..)`; a store's own methods use its provider. Other providers fail with `Error::UnsupportedStores`.
+
 ## Streaming
 
 Call `stream()` instead of awaiting the prompt to receive the reply as it's written. The stream yields `StreamEvent`s:
@@ -613,8 +688,12 @@ Prompts dispatch events from `ai::events`, for logging, tracking usage, or audit
 | `AgentPrompted` | A prompt was answered, with the `AgentResponse`. |
 | `InvokingTool`, `ToolInvoked` | A tool is about to run, and ran, with its call and result. |
 | `AgentFailedOver` | A provider was unavailable, so the prompt moves to the next. |
+| `StoringFile`, `FileStored`, `FileDeleted` | A file is about to be uploaded, was uploaded, or was deleted. |
+| `CreatingStore`, `StoreCreated`, `StoreDeleted` | A vector store is about to be created, was created, or was deleted. |
+| `AddingFileToStore`, `FileAddedToStore` | A file is about to be added, or was added, to a vector store. |
+| `RemovingFileFromStore`, `FileRemovedFromStore` | A document is about to be removed, or was removed, from a vector store. |
 
-Each has the agent's type name in `agent`, and every event of one prompt has the same `invocation`. Listen as for any event:
+The prompt events have the agent's type name in `agent`, and every event of one prompt, or of one file or store operation, has the same `invocation`. Listen as for any event:
 
 ```rust
 use ai::events::AgentPrompted;
@@ -681,6 +760,7 @@ match SupportAgent.prompt(question).await {
 | `UnqueueableAgent` | A queued agent wasn't registered with `ai::queueable!`. |
 | `InvalidStructuredOutput` | A structured prompt's reply doesn't match its type. |
 | `UnsupportedEmbeddings` | The embeddings provider doesn't make embeddings. |
+| `UnsupportedFiles`, `UnsupportedStores` | The provider doesn't store [files](#files), or has no [vector stores](#vector-stores). |
 | `InvalidEmbeddingsInput` | An input to `ai::embeddings` is blank. |
 | `TooManySteps` | The model was still calling tools after `max_steps()` requests. |
 | `NoFakeResponse` | A faked `Ai` ran out of replies. |
@@ -717,6 +797,25 @@ async fn support_answers_questions(app: Application) {
 | `assert_prompted_count(n)` | Exactly `n` prompts. |
 | `assert_nothing_prompted()` | No prompts. |
 | `embed_using(\|text\| ..)`, `assert_embedded(\|embedded\| ..)`, `embedded()`, `assert_nothing_embedded()` | [Embeddings](#embeddings). |
+| `assert_file_stored(\|file\| ..)`, `assert_file_not_stored(\|file\| ..)`, `assert_nothing_stored()`, `stored_files()` | [Files](#files) uploaded, as `Upload`s with `name`, `mime_type`, `contents`, `text()`, and `provider`. |
+| `assert_file_deleted(id)`, `assert_file_not_deleted(id)`, `assert_no_files_deleted()` | Files deleted. |
+| `assert_store_created(name)`, `assert_store_not_created(name)`, `assert_no_stores_created()`, `created_stores()` | [Vector stores](#vector-stores) created. |
+| `assert_store_deleted(id)`, `assert_store_not_deleted(id)`, `assert_no_stores_deleted()` | Vector stores deleted. |
+| `assert_added(store_id, file_id)`, `assert_not_added(..)`, `added_files()` | Files added to a store. |
+| `assert_removed(store_id, document_id)`, `assert_not_removed(..)` | Documents removed from a store. |
+
+The fake stores files and stores without a provider too. A stored file's id is `ai::files::fake_id(name)`, from its name or else its contents, and a created store's is `ai::stores::fake_id(name)`. A file added to a store keeps its id as the document's:
+
+```rust
+let ai = app.swap(Ai::fake());
+
+let store = ai::stores::create("Knowledge Base").await?;
+store.add(Document::from_string("Hello!", "text/plain").named("hello.txt")).await?;
+
+ai.assert_store_created("Knowledge Base");
+ai.assert_added(&store.id, &ai::files::fake_id("hello.txt"));
+ai.assert_file_stored(|file| file.text() == "Hello!");
+```
 
 Streamed prompts work with the fake too. They yield the reply as a single `TextDelta`, then `Finished`. The fake doesn't run tools.
 

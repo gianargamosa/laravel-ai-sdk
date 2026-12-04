@@ -1,3 +1,5 @@
+mod storage;
+
 use std::any::type_name;
 use std::collections::VecDeque;
 use std::fmt;
@@ -6,6 +8,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use crate::agent::Run;
 use crate::embeddings::{self, EmbeddingsRun};
 use crate::{Agent, AgentResponse, Attachment, EmbeddingsResponse, Error, Message, Provider};
+
+pub(crate) use self::storage::fake_id;
+pub use self::storage::{AddedFile, CreatedStore};
 
 type Responder = Box<dyn Fn(&Prompted) -> String + Send + Sync>;
 type Embedder = Box<dyn Fn(&str) -> Vec<f32> + Send + Sync>;
@@ -32,6 +37,7 @@ struct Fake {
     prompts: Mutex<Vec<Prompted>>,
     embedder: Option<Embedder>,
     embedded: Mutex<Vec<Embedded>>,
+    storage: Mutex<storage::Storage>,
 }
 
 /// [Embeddings](crate::embeddings) a faked [`Ai`] made.
