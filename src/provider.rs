@@ -39,11 +39,15 @@ pub enum Provider {
     OpenRouter,
     /// xAI's Grok, through the Responses API.
     Xai,
+    /// Cohere, for [reranking](crate::reranking) only.
+    Cohere,
+    /// Jina AI, for [reranking](crate::reranking) only.
+    Jina,
 }
 
 impl Provider {
     /// Every provider, in the order the crate lists them.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::Anthropic,
         Self::OpenAi,
         Self::Gemini,
@@ -54,6 +58,8 @@ impl Provider {
         Self::Ollama,
         Self::OpenRouter,
         Self::Xai,
+        Self::Cohere,
+        Self::Jina,
     ];
 
     /// The name `AI_PROVIDER` uses for this provider.
@@ -69,7 +75,15 @@ impl Provider {
             Self::Ollama => "ollama",
             Self::OpenRouter => "openrouter",
             Self::Xai => "xai",
+            Self::Cohere => "cohere",
+            Self::Jina => "jina",
         }
+    }
+
+    /// Whether agents can be prompted through the provider. Cohere and Jina only
+    /// [rerank](crate::reranking).
+    pub fn generates_text(self) -> bool {
+        !matches!(self, Self::Cohere | Self::Jina)
     }
 
     /// Whether the provider reads [documents](crate::Document), such as PDFs, and not only images.

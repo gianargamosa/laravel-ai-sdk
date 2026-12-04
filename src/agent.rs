@@ -419,6 +419,11 @@ impl<'a> Prompt<'a> {
             Some(provider) => provider,
             None => ai.provider.parse()?,
         };
+
+        if !provider.generates_text() {
+            return Err(Error::UnsupportedText(provider).into());
+        }
+
         let model = self
             .model
             .or_else(|| self.agent.model())
@@ -711,7 +716,7 @@ fn is_unavailable(error: &laravel::Error) -> bool {
     )
 }
 
-fn next_invocation() -> u64 {
+pub(crate) fn next_invocation() -> u64 {
     static INVOCATIONS: AtomicU64 = AtomicU64::new(1);
 
     INVOCATIONS.fetch_add(1, Ordering::Relaxed)

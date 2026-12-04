@@ -30,6 +30,7 @@ Image generation, audio, reranking, provider vector stores, and Amazon Bedrock a
 - [Provider tools](#provider-tools)
 - [Structured output](#structured-output)
 - [Embeddings](#embeddings)
+- [Reranking](#reranking)
 - [Streaming](#streaming)
 - [Broadcasting and queueing](#broadcasting-and-queueing)
 - [Middleware](#middleware)
@@ -171,6 +172,8 @@ The crate talks to each provider's own API:
 | Ollama | Its OpenAI-compatible Chat Completions |
 | OpenRouter | Chat Completions |
 | xAI | Responses |
+| Cohere | [Rerank](https://docs.cohere.com/reference/rerank), for [reranking](#reranking) only |
+| Jina | [Reranker](https://jina.ai/reranker), for [reranking](#reranking) only |
 
 ## Agents
 
@@ -489,6 +492,37 @@ A single request may also choose with `.provider(..)`, `.model(..)`, `.dimension
 
 `Ai::fake()` makes embeddings without a provider: by default a unit vector derived from each text, so equal texts get equal vectors. Pass `embed_using(|text| ..)` to choose them, such as to make two texts similar, and assert with `assert_embedded(|embedded| ..)`, `embedded()`, and `assert_nothing_embedded()`.
 
+## Reranking
+
+`ai::reranking` orders documents by how relevant each is to a query, most relevant first, such as to pick the best of the passages a vector search found before handing them to an agent:
+
+```rust
+let response = ai::reranking(["Refunds take five business days.", "We ship worldwide.", "Returns are free."])
+    .limit(2)
+    .rerank("How long do refunds take?")
+    .await?;
+
+for result in &response {
+    println!("{} ({}): {}", result.index, result.score, result.document);
+}
+```
+
+Each `RankedDocument` has the `document`, its relevance `score`, and its `index` among the documents given. The response iterates over them, and has `first()`, `documents()` for their text in order, `tokens`, `search_units` (Cohere's billing), `provider`, and `model`. Documents and the query must not be blank.
+
+| Variable | Default | |
+| --- | --- | --- |
+| `AI_RERANKING_PROVIDER` | `cohere` | `cohere` or `jina`. It uses that provider's key, URL, and model. |
+| `COHERE_API_KEY` | | |
+| `COHERE_URL` | `https://api.cohere.com/v2` | |
+| `COHERE_MODEL` | `rerank-v4.0-pro` | |
+| `JINA_API_KEY` | | |
+| `JINA_URL` | `https://api.jina.ai/v1` | |
+| `JINA_MODEL` | `jina-reranker-v3.5` | |
+
+A single reranking may also choose with `.provider(..)`, `.model(..)`, and `.timeout(..)`. Other providers fail with `Error::UnsupportedReranking`, and Cohere and Jina only rerank, so prompting an agent through one fails with `Error::UnsupportedText`. A reranking dispatches the `Reranking` and `Reranked` [events](#events).
+
+`Ai::fake()` reranks without a provider: by default documents keep their order, scored evenly down from 1. Queue a ranking of document indexes with `rank([2, 0, 1])`, or compute one with `rerank_using(|prompt| ..)`, and assert with `assert_reranked(|prompt| ..)`, `assert_not_reranked(|prompt| ..)`, `reranked()`, and `assert_nothing_reranked()`. Each `RerankingPrompt` has the documents, query, limit, provider, and model, and `contains(text)` and `documents_contain(text)` check the query and documents.
+
 ## Streaming
 
 Call `stream()` instead of awaiting the prompt to receive the reply as it's written. The stream yields `StreamEvent`s:
@@ -613,6 +647,7 @@ Prompts dispatch events from `ai::events`, for logging, tracking usage, or audit
 | `AgentPrompted` | A prompt was answered, with the `AgentResponse`. |
 | `InvokingTool`, `ToolInvoked` | A tool is about to run, and ran, with its call and result. |
 | `AgentFailedOver` | A provider was unavailable, so the prompt moves to the next. |
+| `Reranking`, `Reranked` | Documents are about to be [reranked](#reranking), and were, with the `RerankingPrompt` and `RerankingResponse`. |
 
 Each has the agent's type name in `agent`, and every event of one prompt has the same `invocation`. Listen as for any event:
 
@@ -682,6 +717,8 @@ match SupportAgent.prompt(question).await {
 | `InvalidStructuredOutput` | A structured prompt's reply doesn't match its type. |
 | `UnsupportedEmbeddings` | The embeddings provider doesn't make embeddings. |
 | `InvalidEmbeddingsInput` | An input to `ai::embeddings` is blank. |
+| `UnsupportedReranking`, `UnsupportedText` | The provider doesn't rerank, or only reranks and can't answer prompts. |
+| `InvalidRerankingInput` | A document or the query is blank, there are no documents, or the limit is 0. |
 | `TooManySteps` | The model was still calling tools after `max_steps()` requests. |
 | `NoFakeResponse` | A faked `Ai` ran out of replies. |
 
@@ -717,6 +754,7 @@ async fn support_answers_questions(app: Application) {
 | `assert_prompted_count(n)` | Exactly `n` prompts. |
 | `assert_nothing_prompted()` | No prompts. |
 | `embed_using(\|text\| ..)`, `assert_embedded(\|embedded\| ..)`, `embedded()`, `assert_nothing_embedded()` | [Embeddings](#embeddings). |
+| `rank([..])`, `rerank_using(\|prompt\| ..)`, `assert_reranked(\|prompt\| ..)`, `assert_not_reranked(\|prompt\| ..)`, `reranked()`, `assert_nothing_reranked()` | [Reranking](#reranking). |
 
 Streamed prompts work with the fake too. They yield the reply as a single `TextDelta`, then `Finished`. The fake doesn't run tools.
 

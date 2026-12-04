@@ -41,6 +41,7 @@ mod middleware;
 mod provider;
 mod provider_tools;
 mod queue;
+mod reranking;
 mod response;
 mod service_provider;
 mod stream;
@@ -52,6 +53,7 @@ pub use config::{
     AiConfig, AnthropicConfig, AzureOpenAiConfig, DeepSeekConfig, EmbeddingsConfig, GeminiConfig, GroqConfig,
     MistralConfig, OllamaConfig, OpenAiConfig, OpenRouterConfig, XaiConfig,
 };
+pub use config::{CohereConfig, JinaConfig, RerankingConfig};
 #[cfg(feature = "database")]
 pub use conversations::DatabaseConversationStore;
 pub use conversations::{Conversation, ConversationStore, MemoryConversationStore};
@@ -64,6 +66,7 @@ pub use middleware::{AgentMiddleware, AgentPrompt, Middleware, Next};
 pub use provider::Provider;
 pub use provider_tools::{Citation, FileSearch, ProviderTool, WebFetch, WebSearch};
 pub use queue::{BroadcastChannel, InvokeAgent, QueueAgent, QueuedPrompt};
+pub use reranking::{PendingReranking, RankedDocument, RerankingPrompt, RerankingResponse, reranking};
 pub use response::{AgentResponse, FinishReason, Usage};
 pub use service_provider::AiServiceProvider;
 pub use stream::{AgentStream, StreamEvent};

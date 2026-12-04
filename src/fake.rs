@@ -6,9 +6,11 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use crate::agent::Run;
 use crate::embeddings::{self, EmbeddingsRun};
 use crate::{Agent, AgentResponse, Attachment, EmbeddingsResponse, Error, Message, Provider};
+use crate::{RankedDocument, RerankingPrompt, RerankingResponse};
 
 type Responder = Box<dyn Fn(&Prompted) -> String + Send + Sync>;
 type Embedder = Box<dyn Fn(&str) -> Vec<f32> + Send + Sync>;
+type Reranker = Box<dyn Fn(&RerankingPrompt) -> Vec<usize> + Send + Sync>;
 
 /// The AI service. [`AiServiceProvider`](crate::AiServiceProvider) registers a live one, and
 /// tests swap in [`Ai::fake`] so prompts never reach a provider:
@@ -32,6 +34,9 @@ struct Fake {
     prompts: Mutex<Vec<Prompted>>,
     embedder: Option<Embedder>,
     embedded: Mutex<Vec<Embedded>>,
+    rankings: Mutex<VecDeque<Vec<usize>>>,
+    reranker: Option<Reranker>,
+    reranked: Mutex<Vec<RerankingPrompt>>,
 }
 
 /// [Embeddings](crate::embeddings) a faked [`Ai`] made.
@@ -145,6 +150,66 @@ impl Ai {
         assert!(embedded.is_empty(), "expected no embeddings, received: {embedded:#?}");
     }
 
+    /// Queue a ranking: the documents' indexes, most relevant first. Rerankings take queued
+    /// rankings in order, and then rank with [`rerank_using`](Ai::rerank_using). Without either,
+    /// documents keep their order.
+    ///
+    /// # Panics
+    ///
+    /// Panics on the live service.
+    pub fn rank(self, ranking: impl IntoIterator<Item = usize>) -> Self {
+        self.expect_fake().rankings().push_back(ranking.into_iter().collect());
+        self
+    }
+
+    /// Rank documents with `reranker`, which returns their indexes, most relevant first.
+    ///
+    /// # Panics
+    ///
+    /// Panics on the live service.
+    pub fn rerank_using(mut self, reranker: impl Fn(&RerankingPrompt) -> Vec<usize> + Send + Sync + 'static) -> Self {
+        self.expect_fake();
+        if let Some(fake) = &mut self.fake {
+            fake.reranker = Some(Box::new(reranker));
+        }
+        self
+    }
+
+    /// Every reranking received, oldest first.
+    pub fn reranked(&self) -> Vec<RerankingPrompt> {
+        self.expect_fake().reranked().clone()
+    }
+
+    /// Assert that at least one reranking matches `predicate`.
+    #[track_caller]
+    pub fn assert_reranked(&self, predicate: impl Fn(&RerankingPrompt) -> bool) {
+        let reranked = self.reranked();
+
+        assert!(
+            reranked.iter().any(predicate),
+            "expected a matching reranking, but none of the {} rerankings matched: {reranked:#?}",
+            reranked.len()
+        );
+    }
+
+    /// Assert that no reranking matches `predicate`.
+    #[track_caller]
+    pub fn assert_not_reranked(&self, predicate: impl Fn(&RerankingPrompt) -> bool) {
+        let matching: Vec<_> = self.reranked().into_iter().filter(predicate).collect();
+
+        assert!(
+            matching.is_empty(),
+            "expected no matching reranking, but found: {matching:#?}"
+        );
+    }
+
+    #[track_caller]
+    pub fn assert_nothing_reranked(&self) {
+        let reranked = self.reranked();
+
+        assert!(reranked.is_empty(), "expected no rerankings, received: {reranked:#?}");
+    }
+
     pub fn is_fake(&self) -> bool {
         self.fake.is_some()
     }
@@ -248,6 +313,45 @@ impl Ai {
         }
     }
 
+    /// Rank by the next queued ranking or the reranker, scoring evenly down from 1, and cut to
+    /// the limit.
+    ///
+    /// # Panics
+    ///
+    /// Panics when a ranking names an index past the documents, which is a mistake in the test.
+    pub(crate) fn rerank(&self, prompt: &RerankingPrompt) -> RerankingResponse {
+        let fake = self.expect_fake();
+        fake.reranked().push(prompt.clone());
+
+        let ranking = fake
+            .rankings()
+            .pop_front()
+            .or_else(|| fake.reranker.as_ref().map(|reranker| reranker(prompt)))
+            .unwrap_or_else(|| (0..prompt.documents.len()).collect());
+        let ranking = &ranking[..ranking.len().min(prompt.limit.unwrap_or(usize::MAX))];
+
+        RerankingResponse {
+            results: ranking
+                .iter()
+                .enumerate()
+                .map(|(position, &index)| RankedDocument {
+                    index,
+                    document: prompt.documents.get(index).cloned().unwrap_or_else(|| {
+                        panic!(
+                            "the fake ranking names document {index}, but there are {}",
+                            prompt.documents.len()
+                        )
+                    }),
+                    score: 1.0 - position as f64 / ranking.len() as f64,
+                })
+                .collect(),
+            tokens: 0,
+            search_units: None,
+            provider: prompt.provider,
+            model: prompt.model.clone(),
+        }
+    }
+
     #[track_caller]
     fn expect_fake(&self) -> &Fake {
         self.fake
@@ -267,6 +371,14 @@ impl Fake {
 
     fn embedded(&self) -> MutexGuard<'_, Vec<Embedded>> {
         self.embedded.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn rankings(&self) -> MutexGuard<'_, VecDeque<Vec<usize>>> {
+        self.rankings.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn reranked(&self) -> MutexGuard<'_, Vec<RerankingPrompt>> {
+        self.reranked.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

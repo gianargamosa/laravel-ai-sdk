@@ -89,7 +89,7 @@ fn providers_parse_from_their_names() {
             .parse::<Provider>()
             .unwrap_err()
             .to_string()
-            .contains("openrouter, or xai")
+            .contains("openrouter, xai, cohere, or jina")
     );
     assert!(Provider::OpenRouter.reads_documents());
     assert!(!Provider::Groq.reads_documents());

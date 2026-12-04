@@ -217,3 +217,40 @@ pub struct EmbeddingsConfig {
     #[env("AI_EMBEDDINGS_DIMENSIONS")]
     pub dimensions: Option<u32>,
 }
+
+/// Settings for Cohere's Rerank API.
+#[derive(Debug, Clone, Section)]
+pub struct CohereConfig {
+    #[env("COHERE_API_KEY")]
+    pub key: Option<String>,
+
+    #[env("COHERE_URL", default = "https://api.cohere.com/v2")]
+    pub url: String,
+
+    /// The reranking model, unless a reranking chooses one.
+    #[env("COHERE_MODEL", default = "rerank-v4.0-pro")]
+    pub model: String,
+}
+
+/// Settings for Jina AI's Reranker API.
+#[derive(Debug, Clone, Section)]
+pub struct JinaConfig {
+    #[env("JINA_API_KEY")]
+    pub key: Option<String>,
+
+    #[env("JINA_URL", default = "https://api.jina.ai/v1")]
+    pub url: String,
+
+    /// The reranking model, unless a reranking chooses one.
+    #[env("JINA_MODEL", default = "jina-reranker-v3.5")]
+    pub model: String,
+}
+
+/// Settings for [reranking](crate::reranking).
+#[derive(Debug, Clone, Section)]
+pub struct RerankingConfig {
+    /// The provider that reranks: `cohere` or `jina`. It uses that provider's API key, URL, and
+    /// model.
+    #[env("AI_RERANKING_PROVIDER", default = "cohere")]
+    pub provider: String,
+}

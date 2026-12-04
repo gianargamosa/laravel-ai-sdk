@@ -8,6 +8,7 @@ mod anthropic;
 mod chat;
 mod gemini;
 mod openai;
+mod rerank;
 
 use laravel::http::client::{self, PendingRequest};
 use serde_json::Value;
@@ -29,6 +30,7 @@ pub(crate) use anthropic::Anthropic;
 pub(crate) use chat::Chat;
 pub(crate) use gemini::Gemini;
 pub(crate) use openai::Responses;
+pub(crate) use rerank::rerank;
 
 /// One request and the model's reply to it.
 #[derive(Debug)]
@@ -171,6 +173,7 @@ impl Gateway {
             Provider::Mistral => Self::Chat(Chat::mistral(config.section::<MistralConfig>())?),
             Provider::OpenRouter => Self::Chat(Chat::openrouter(config.section::<OpenRouterConfig>())?),
             Provider::Ollama => Self::Chat(Chat::ollama(config.section::<OllamaConfig>())),
+            Provider::Cohere | Provider::Jina => return Err(Error::UnsupportedText(provider).into()),
         })
     }
 
@@ -195,6 +198,7 @@ impl Gateway {
             Provider::Ollama => config.section::<OllamaConfig>().model.clone(),
             Provider::OpenRouter => config.section::<OpenRouterConfig>().model.clone(),
             Provider::Xai => config.section::<XaiConfig>().model.clone(),
+            Provider::Cohere | Provider::Jina => crate::reranking::default_model(provider),
         }
     }
 
