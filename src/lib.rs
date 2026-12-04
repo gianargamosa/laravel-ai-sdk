@@ -46,18 +46,20 @@ mod service_provider;
 mod stream;
 mod structured;
 mod tool;
+mod transcription;
 
 pub use agent::{Agent, AnonymousAgent, Prompt, StructuredPrompt, agent};
 pub use config::{
     AiConfig, AnthropicConfig, AzureOpenAiConfig, DeepSeekConfig, EmbeddingsConfig, GeminiConfig, GroqConfig,
     MistralConfig, OllamaConfig, OpenAiConfig, OpenRouterConfig, XaiConfig,
 };
+pub use config::{ElevenLabsConfig, TranscriptionConfig};
 #[cfg(feature = "database")]
 pub use conversations::DatabaseConversationStore;
 pub use conversations::{Conversation, ConversationStore, MemoryConversationStore};
 pub use embeddings::{EmbeddingsResponse, PendingEmbeddings, embeddings};
 pub use error::Error;
-pub use fake::{Ai, Embedded, Prompted};
+pub use fake::{Ai, Embedded, Prompted, Transcribed};
 pub use files::{Attachment, Document, Image};
 pub use message::{Message, Role};
 pub use middleware::{AgentMiddleware, AgentPrompt, Middleware, Next};
@@ -75,3 +77,4 @@ pub mod __private {
 }
 pub use structured::StructuredResponse;
 pub use tool::{Tool, ToolCall, ToolResult, Tools};
+pub use transcription::{PendingTranscription, Transcription, TranscriptionResponse, TranscriptionSegment};

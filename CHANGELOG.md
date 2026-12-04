@@ -7,6 +7,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Transcription: `Transcription::from_path`, `from_storage`, `from_disk`, `from_bytes`, `from_base64`, and
+  `from_upload` build a `PendingTranscription`, with `language`, `diarize`, `provider`, `model`, and `timeout`, that
+  resolves to a `TranscriptionResponse` with the text, diarized `TranscriptionSegment`s, language, usage, and audio
+  length. OpenAI and Mistral (`/audio/transcriptions`) and ElevenLabs (`/speech-to-text`) transcribe, set by
+  `AI_TRANSCRIPTION_PROVIDER` and `AI_TRANSCRIPTION_MODEL` (`TranscriptionConfig`).
+- `Provider::ElevenLabs` (`eleven`), configured by `ELEVENLABS_API_KEY`, `ELEVENLABS_URL`, and `ELEVENLABS_MODEL`
+  (`ElevenLabsConfig`). It only transcribes; prompting it fails with `Error::UnsupportedPrompts`.
+- `Error::UnsupportedTranscription`, `UnsupportedDiarization`, `EmptyAudio`, and `NoFakeTranscription`.
+- `GeneratingTranscription` and `TranscriptionGenerated` events.
+- `Ai::transcript`, `transcribe_using`, `prevent_stray_transcriptions`, `transcriptions`, `assert_transcribed`,
+  `assert_not_transcribed`, and `assert_nothing_transcribed`, with `Transcribed` records.
+
 ## [0.1.0] - 2026-12-04
 
 ### Added

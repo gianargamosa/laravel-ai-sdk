@@ -5,10 +5,15 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::agent::Run;
 use crate::embeddings::{self, EmbeddingsRun};
-use crate::{Agent, AgentResponse, Attachment, EmbeddingsResponse, Error, Message, Provider};
+use crate::transcription::TranscriptionRun;
+use crate::{
+    Agent, AgentResponse, Attachment, EmbeddingsResponse, Error, Message, Provider, TranscriptionResponse,
+    TranscriptionSegment, Usage,
+};
 
 type Responder = Box<dyn Fn(&Prompted) -> String + Send + Sync>;
 type Embedder = Box<dyn Fn(&str) -> Vec<f32> + Send + Sync>;
+type Transcriber = Box<dyn Fn(&Transcribed) -> String + Send + Sync>;
 
 /// The AI service. [`AiServiceProvider`](crate::AiServiceProvider) registers a live one, and
 /// tests swap in [`Ai::fake`] so prompts never reach a provider:
@@ -32,6 +37,27 @@ struct Fake {
     prompts: Mutex<Vec<Prompted>>,
     embedder: Option<Embedder>,
     embedded: Mutex<Vec<Embedded>>,
+    transcripts: Mutex<VecDeque<String>>,
+    transcriber: Option<Transcriber>,
+    transcribed: Mutex<Vec<Transcribed>>,
+    prevent_stray_transcriptions: bool,
+}
+
+/// A [transcription](crate::Transcription) a faked [`Ai`] made.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Transcribed {
+    /// The audio, which the fake doesn't read.
+    pub audio: Attachment,
+    pub language: Option<String>,
+    pub diarize: bool,
+    pub provider: Provider,
+    pub model: String,
+}
+
+impl Transcribed {
+    pub fn is_diarized(&self) -> bool {
+        self.diarize
+    }
 }
 
 /// [Embeddings](crate::embeddings) a faked [`Ai`] made.
@@ -145,6 +171,83 @@ impl Ai {
         assert!(embedded.is_empty(), "expected no embeddings, received: {embedded:#?}");
     }
 
+    /// Queue a transcript. Transcriptions take queued transcripts in order. A diarized one comes
+    /// back as a single segment, by `Speaker 1`.
+    ///
+    /// # Panics
+    ///
+    /// Panics on the live service.
+    pub fn transcript(self, text: impl Into<String>) -> Self {
+        self.expect_fake().transcripts().push_back(text.into());
+        self
+    }
+
+    /// Transcribe with `transcriber` once the queued transcripts run out. Without one, the
+    /// transcript is `Fake transcription text.`, unless stray transcriptions are prevented.
+    ///
+    /// # Panics
+    ///
+    /// Panics on the live service.
+    pub fn transcribe_using(mut self, transcriber: impl Fn(&Transcribed) -> String + Send + Sync + 'static) -> Self {
+        self.expect_fake();
+        if let Some(fake) = &mut self.fake {
+            fake.transcriber = Some(Box::new(transcriber));
+        }
+        self
+    }
+
+    /// Fail a transcription that finds no queued transcript and no
+    /// [`transcribe_using`](Ai::transcribe_using), with [`Error::NoFakeTranscription`].
+    ///
+    /// # Panics
+    ///
+    /// Panics on the live service.
+    pub fn prevent_stray_transcriptions(mut self) -> Self {
+        self.expect_fake();
+        if let Some(fake) = &mut self.fake {
+            fake.prevent_stray_transcriptions = true;
+        }
+        self
+    }
+
+    /// Every transcription made, oldest first.
+    pub fn transcriptions(&self) -> Vec<Transcribed> {
+        self.expect_fake().transcribed().clone()
+    }
+
+    /// Assert that at least one transcription matches `predicate`.
+    #[track_caller]
+    pub fn assert_transcribed(&self, predicate: impl Fn(&Transcribed) -> bool) {
+        let transcribed = self.transcriptions();
+
+        assert!(
+            transcribed.iter().any(predicate),
+            "expected a matching transcription, but none of the {} matched: {transcribed:#?}",
+            transcribed.len()
+        );
+    }
+
+    /// Assert that no transcription matches `predicate`.
+    #[track_caller]
+    pub fn assert_not_transcribed(&self, predicate: impl Fn(&Transcribed) -> bool) {
+        let matching: Vec<_> = self.transcriptions().into_iter().filter(predicate).collect();
+
+        assert!(
+            matching.is_empty(),
+            "expected no matching transcription, but found: {matching:#?}"
+        );
+    }
+
+    #[track_caller]
+    pub fn assert_nothing_transcribed(&self) {
+        let transcribed = self.transcriptions();
+
+        assert!(
+            transcribed.is_empty(),
+            "expected no transcriptions, received: {transcribed:#?}"
+        );
+    }
+
     pub fn is_fake(&self) -> bool {
         self.fake.is_some()
     }
@@ -248,6 +351,44 @@ impl Ai {
         }
     }
 
+    pub(crate) fn transcribe(&self, run: &TranscriptionRun) -> laravel::Result<TranscriptionResponse> {
+        let fake = self.expect_fake();
+        let transcribed = Transcribed {
+            audio: run.audio.clone(),
+            language: run.language.clone(),
+            diarize: run.diarize,
+            provider: run.provider,
+            model: run.model.clone(),
+        };
+
+        let queued = fake.transcripts().pop_front();
+        let text = queued
+            .or_else(|| fake.transcriber.as_ref().map(|transcriber| transcriber(&transcribed)))
+            .or_else(|| (!fake.prevent_stray_transcriptions).then(|| "Fake transcription text.".to_owned()))
+            .ok_or(Error::NoFakeTranscription);
+
+        fake.transcribed().push(transcribed);
+        let text = text?;
+
+        Ok(TranscriptionResponse {
+            segments: match run.diarize {
+                true => vec![TranscriptionSegment {
+                    speaker: "Speaker 1".to_owned(),
+                    text: text.clone(),
+                    start: 0.0,
+                    end: 1.0,
+                }],
+                false => Vec::new(),
+            },
+            text,
+            language: run.language.clone(),
+            usage: Usage::default(),
+            audio_seconds: None,
+            provider: run.provider,
+            model: run.model.clone(),
+        })
+    }
+
     #[track_caller]
     fn expect_fake(&self) -> &Fake {
         self.fake
@@ -267,6 +408,14 @@ impl Fake {
 
     fn embedded(&self) -> MutexGuard<'_, Vec<Embedded>> {
         self.embedded.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn transcripts(&self) -> MutexGuard<'_, VecDeque<String>> {
+        self.transcripts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn transcribed(&self) -> MutexGuard<'_, Vec<Transcribed>> {
+        self.transcribed.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

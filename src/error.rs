@@ -14,7 +14,7 @@ pub enum Error {
     /// `AI_PROVIDER` names a provider this crate doesn't support.
     #[error(
         "unknown AI provider `{0}`, expected anthropic, openai, gemini, deepseek, azure, groq, mistral, ollama, \
-         openrouter, or xai"
+         eleven, openrouter, or xai"
     )]
     UnknownProvider(String),
 
@@ -65,10 +65,31 @@ pub enum Error {
     #[error("invalid embeddings input: {0}")]
     InvalidEmbeddingsInput(String),
 
+    /// The provider has no speech-to-text API.
+    #[error("{0} doesn't transcribe audio")]
+    UnsupportedTranscription(Provider),
+
+    /// The model can't label speakers, so it can't make a diarized transcript.
+    #[error("{provider}'s {model} can't diarize a transcript")]
+    UnsupportedDiarization { provider: Provider, model: String },
+
+    /// The audio to transcribe is empty.
+    #[error("there's no audio to transcribe")]
+    EmptyAudio,
+
+    /// The provider doesn't answer prompts, such as ElevenLabs, which only transcribes.
+    #[error("{0} doesn't answer prompts")]
+    UnsupportedPrompts(Provider),
+
     #[error("the agent was still calling tools after {0} steps")]
     TooManySteps(u32),
 
     /// A faked [`Ai`](crate::Ai) ran out of responses.
     #[error("the AI fake has no response left for the prompt {0:?}")]
     NoFakeResponse(String),
+
+    /// A faked [`Ai`](crate::Ai) that [prevents stray transcriptions](crate::Ai::prevent_stray_transcriptions)
+    /// ran out of transcripts.
+    #[error("the AI fake has no transcript left")]
+    NoFakeTranscription,
 }
