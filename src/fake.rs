@@ -5,10 +5,14 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::agent::Run;
 use crate::embeddings::{self, EmbeddingsRun};
-use crate::{Agent, AgentResponse, Attachment, EmbeddingsResponse, Error, Message, Provider};
+use crate::images::ImageRun;
+use crate::{
+    Agent, AgentResponse, Attachment, EmbeddingsResponse, Error, ImageQuality, ImageResponse, Message, Provider, Usage,
+};
 
 type Responder = Box<dyn Fn(&Prompted) -> String + Send + Sync>;
 type Embedder = Box<dyn Fn(&str) -> Vec<f32> + Send + Sync>;
+type Imager = Box<dyn Fn(&ImagePrompted) -> Vec<u8> + Send + Sync>;
 
 /// The AI service. [`AiServiceProvider`](crate::AiServiceProvider) registers a live one, and
 /// tests swap in [`Ai::fake`] so prompts never reach a provider:
@@ -32,7 +36,45 @@ struct Fake {
     prompts: Mutex<Vec<Prompted>>,
     embedder: Option<Embedder>,
     embedded: Mutex<Vec<Embedded>>,
+    images: Mutex<VecDeque<Vec<u8>>>,
+    imager: Option<Imager>,
+    prevent_stray_images: bool,
+    imaged: Mutex<Vec<ImagePrompted>>,
 }
+
+/// An [image](crate::image) a faked [`Ai`] generated.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImagePrompted {
+    pub prompt: String,
+    /// The reference images.
+    pub attachments: Vec<Attachment>,
+    /// The aspect ratio or size asked for, such as `3:2`.
+    pub size: Option<String>,
+    pub quality: Option<ImageQuality>,
+    pub provider: Provider,
+    pub model: String,
+}
+
+impl ImagePrompted {
+    pub fn contains(&self, text: &str) -> bool {
+        self.prompt.contains(text)
+    }
+
+    pub fn is_square(&self) -> bool {
+        self.size.as_deref() == Some("1:1")
+    }
+
+    pub fn is_portrait(&self) -> bool {
+        self.size.as_deref() == Some("2:3")
+    }
+
+    pub fn is_landscape(&self) -> bool {
+        self.size.as_deref() == Some("3:2")
+    }
+}
+
+/// What a faked image holds when no image was queued: a placeholder, as in laravel/ai.
+const FAKE_IMAGE: &[u8] = b"fake-image-content";
 
 /// [Embeddings](crate::embeddings) a faked [`Ai`] made.
 #[derive(Debug, Clone, PartialEq)]
@@ -145,6 +187,79 @@ impl Ai {
         assert!(embedded.is_empty(), "expected no embeddings, received: {embedded:#?}");
     }
 
+    /// Queue an image's contents. Images take queued contents in order, then come from
+    /// [`image_using`](Ai::image_using), or are a placeholder.
+    ///
+    /// # Panics
+    ///
+    /// Panics on the live service.
+    pub fn image(self, bytes: impl Into<Vec<u8>>) -> Self {
+        self.expect_fake().images().push_back(bytes.into());
+        self
+    }
+
+    /// Make each image's contents with `imager` once the queued images run out.
+    ///
+    /// # Panics
+    ///
+    /// Panics on the live service.
+    pub fn image_using(mut self, imager: impl Fn(&ImagePrompted) -> Vec<u8> + Send + Sync + 'static) -> Self {
+        self.expect_fake();
+        if let Some(fake) = &mut self.fake {
+            fake.imager = Some(Box::new(imager));
+        }
+        self
+    }
+
+    /// Fail an image with [`Error::NoFakeImage`] when there's no queued image or
+    /// [`image_using`](Ai::image_using), instead of making a placeholder.
+    ///
+    /// # Panics
+    ///
+    /// Panics on the live service.
+    pub fn prevent_stray_images(mut self) -> Self {
+        self.expect_fake();
+        if let Some(fake) = &mut self.fake {
+            fake.prevent_stray_images = true;
+        }
+        self
+    }
+
+    /// Every image generated, oldest first.
+    pub fn images(&self) -> Vec<ImagePrompted> {
+        self.expect_fake().imaged().clone()
+    }
+
+    /// Assert that at least one image generated matches `predicate`.
+    #[track_caller]
+    pub fn assert_image_generated(&self, predicate: impl Fn(&ImagePrompted) -> bool) {
+        let images = self.images();
+
+        assert!(
+            images.iter().any(predicate),
+            "expected a matching image, but none of the {} images matched: {images:#?}",
+            images.len()
+        );
+    }
+
+    /// Assert that no image generated matches `predicate`.
+    #[track_caller]
+    pub fn assert_image_not_generated(&self, predicate: impl Fn(&ImagePrompted) -> bool) {
+        let matching: Vec<_> = self.images().into_iter().filter(predicate).collect();
+
+        assert!(
+            matching.is_empty(),
+            "expected no matching image, but found: {matching:#?}"
+        );
+    }
+
+    #[track_caller]
+    pub fn assert_no_images_generated(&self) {
+        let images = self.images();
+
+        assert!(images.is_empty(), "expected no images, generated: {images:#?}");
+    }
+
     pub fn is_fake(&self) -> bool {
         self.fake.is_some()
     }
@@ -248,6 +363,34 @@ impl Ai {
         }
     }
 
+    pub(crate) fn generate_image(&self, run: &ImageRun) -> laravel::Result<ImageResponse> {
+        let fake = self.expect_fake();
+        let prompted = ImagePrompted {
+            prompt: run.prompt.clone(),
+            attachments: run.attachments.clone(),
+            size: run.size.clone(),
+            quality: run.quality,
+            provider: run.provider,
+            model: run.model.clone(),
+        };
+
+        let queued = fake.images().pop_front();
+        let bytes = queued
+            .or_else(|| fake.imager.as_ref().map(|imager| imager(&prompted)))
+            .or_else(|| (!fake.prevent_stray_images).then(|| FAKE_IMAGE.to_vec()))
+            .ok_or_else(|| Error::NoFakeImage(run.prompt.clone()));
+
+        fake.imaged().push(prompted);
+
+        Ok(ImageResponse {
+            bytes: bytes?,
+            mime_type: "image/png".to_owned(),
+            usage: Usage::default(),
+            provider: run.provider,
+            model: run.model.clone(),
+        })
+    }
+
     #[track_caller]
     fn expect_fake(&self) -> &Fake {
         self.fake
@@ -267,6 +410,14 @@ impl Fake {
 
     fn embedded(&self) -> MutexGuard<'_, Vec<Embedded>> {
         self.embedded.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn images(&self) -> MutexGuard<'_, VecDeque<Vec<u8>>> {
+        self.images.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn imaged(&self) -> MutexGuard<'_, Vec<ImagePrompted>> {
+        self.imaged.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

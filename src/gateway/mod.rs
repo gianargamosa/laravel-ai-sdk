@@ -7,6 +7,7 @@
 mod anthropic;
 mod chat;
 mod gemini;
+pub(crate) mod images;
 mod openai;
 
 use laravel::http::client::{self, PendingRequest};

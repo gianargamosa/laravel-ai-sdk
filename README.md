@@ -16,7 +16,7 @@ It covers the core of laravel/ai:
 - **Ten providers:** Anthropic, OpenAI, Gemini, DeepSeek, Azure OpenAI, Groq, Mistral, Ollama, OpenRouter, and xAI, behind one API.
 - **Test fakes:** `Ai::fake()` replies with canned text and records every prompt, so tests never call a provider.
 
-Image generation, audio, reranking, provider vector stores, and Amazon Bedrock aren't ported yet.
+Audio, reranking, provider vector stores, and Amazon Bedrock aren't ported yet.
 
 ## Contents
 
@@ -30,6 +30,7 @@ Image generation, audio, reranking, provider vector stores, and Amazon Bedrock a
 - [Provider tools](#provider-tools)
 - [Structured output](#structured-output)
 - [Embeddings](#embeddings)
+- [Images](#images)
 - [Streaming](#streaming)
 - [Broadcasting and queueing](#broadcasting-and-queueing)
 - [Middleware](#middleware)
@@ -489,6 +490,58 @@ A single request may also choose with `.provider(..)`, `.model(..)`, `.dimension
 
 `Ai::fake()` makes embeddings without a provider: by default a unit vector derived from each text, so equal texts get equal vectors. Pass `embed_using(|text| ..)` to choose them, such as to make two texts similar, and assert with `assert_embedded(|embedded| ..)`, `embedded()`, and `assert_nothing_embedded()`.
 
+## Images
+
+`ai::image` generates an image from a prompt. Await it for an `ImageResponse`, then store it on a [storage disk](https://laravel.com/rust/docs/filesystem):
+
+```rust
+use ai::ImageQuality;
+
+let image = ai::image("A donut sitting on the kitchen counter")
+    .landscape()
+    .quality(ImageQuality::High)
+    .await?;
+
+let path = image.store("donuts").disk("public").await?;
+```
+
+`.square()`, `.portrait()`, and `.landscape()` ask for a 1:1, 2:3, or 3:2 image, and `.size(..)` for another aspect ratio or a provider's own size, such as `16:9` or OpenAI's `1792x1024`. `.quality(..)` takes `Low`, `Medium`, or `High`. A single image may also choose with `.provider(..)`, `.model(..)`, `.timeout(..)`, and `.failover([..])`, which, as for [agents](#failover), tries the next provider when one is rate limited, out of credits, or overloaded. The prompt must not be blank.
+
+Reference images go in `.attachments(..)`, built with `Image` as for [prompts](#attachments):
+
+```rust
+use ai::Image;
+
+let image = ai::image("Make this donut pink")
+    .attachments([Image::from_storage("donuts/glazed.png")])
+    .await?;
+```
+
+The response has the image's `bytes`, `mime_type`, `usage`, `provider`, and `model`, with `extension()`, `base64()`, and `data_url()` for an `<img>` tag. `store(dir)` saves it under a random 40-character name and `store_as(dir, name)` under yours, each on the default disk unless you call `.disk(..)`. Both return the path. `store_publicly(dir)` and `store_publicly_as(dir, name)` use the `public` disk, since disks, not files, are public in Laravel for Rust.
+
+| Provider | Endpoint | Default model | Ratio and quality |
+| --- | --- | --- | --- |
+| Gemini | [Interactions](https://ai.google.dev/gemini-api/docs/image-generation), with an image `response_format` | `gemini-3.1-flash-image` | `aspect_ratio` as given; `image_size` 1K, 2K, or 4K |
+| OpenAI | [`images/generations`, or `images/edits` with references](https://developers.openai.com/api/reference/resources/images) | `gpt-image-2.5-flare` | 1:1, 2:3, and 3:2 become `1024x1024`, `1024x1536`, and `1536x1024`; `quality` as given |
+| xAI | [`images/generations`, or `images/edits` with references](https://docs.x.ai/docs/guides/image-generations) | `grok-imagine-image-2.0` | `aspect_ratio` as given; `resolution` 1k, or 2k for medium and high |
+
+| Variable | Default | |
+| --- | --- | --- |
+| `AI_IMAGES_PROVIDER` | `gemini` | `gemini`, `openai`, or `xai`, as in laravel/ai. It uses that provider's key and URL. |
+| `AI_IMAGES_MODEL` | The provider's | The model for that provider. |
+
+Other providers fail with `Error::UnsupportedImages`, and documents as references with `Error::UnsupportedAttachment`, as do file ids with xAI.
+
+To generate on a queue worker, call `.queue()` and say where to store the image. Await it for the job's id:
+
+```rust
+ai::image("A donut").queue().store_as("donuts", "1.png").disk("public").on_queue("images").await?;
+```
+
+laravel/ai's `->then(fn ($image) => ..)` takes a closure, which can't cross a Rust queue, so listen for `ImageGenerated` to act on the image. Use stored references rather than paths on this machine.
+
+`Ai::fake()` generates images without a provider: queued contents from `image(bytes)`, then `image_using(|image| ..)`'s, then the placeholder `fake-image-content`, unless `prevent_stray_images()` makes a missing one fail with `NoFakeImage`. Assert with `assert_image_generated(|image| ..)`, `assert_image_not_generated(|image| ..)`, `assert_no_images_generated()`, and `images()`. Each `ImagePrompted` has the prompt, attachments, size, quality, provider, and model, with `contains(..)`, `is_square()`, `is_portrait()`, and `is_landscape()`.
+
 ## Streaming
 
 Call `stream()` instead of awaiting the prompt to receive the reply as it's written. The stream yields `StreamEvent`s:
@@ -613,6 +666,7 @@ Prompts dispatch events from `ai::events`, for logging, tracking usage, or audit
 | `AgentPrompted` | A prompt was answered, with the `AgentResponse`. |
 | `InvokingTool`, `ToolInvoked` | A tool is about to run, and ran, with its call and result. |
 | `AgentFailedOver` | A provider was unavailable, so the prompt moves to the next. |
+| `GeneratingImage`, `ImageGenerated`, `ImageFailedOver` | An [image](#images) is about to be generated, was generated, or moves to the next provider. |
 
 Each has the agent's type name in `agent`, and every event of one prompt has the same `invocation`. Listen as for any event:
 
@@ -682,8 +736,10 @@ match SupportAgent.prompt(question).await {
 | `InvalidStructuredOutput` | A structured prompt's reply doesn't match its type. |
 | `UnsupportedEmbeddings` | The embeddings provider doesn't make embeddings. |
 | `InvalidEmbeddingsInput` | An input to `ai::embeddings` is blank. |
+| `UnsupportedImages`, `BlankImagePrompt` | The images provider doesn't generate images, or the prompt is blank. |
 | `TooManySteps` | The model was still calling tools after `max_steps()` requests. |
 | `NoFakeResponse` | A faked `Ai` ran out of replies. |
+| `NoFakeImage` | A faked `Ai` that prevents stray images has none left. |
 
 ## Testing
 
@@ -717,6 +773,7 @@ async fn support_answers_questions(app: Application) {
 | `assert_prompted_count(n)` | Exactly `n` prompts. |
 | `assert_nothing_prompted()` | No prompts. |
 | `embed_using(\|text\| ..)`, `assert_embedded(\|embedded\| ..)`, `embedded()`, `assert_nothing_embedded()` | [Embeddings](#embeddings). |
+| `image(bytes)`, `image_using(\|image\| ..)`, `prevent_stray_images()`, `assert_image_generated(\|image\| ..)`, `assert_image_not_generated(\|image\| ..)`, `assert_no_images_generated()`, `images()` | [Images](#images). |
 
 Streamed prompts work with the fake too. They yield the reply as a single `TextDelta`, then `Finished`. The fake doesn't run tools.
 

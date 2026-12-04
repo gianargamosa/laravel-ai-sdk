@@ -36,6 +36,7 @@ pub mod events;
 mod fake;
 mod files;
 mod gateway;
+mod images;
 mod message;
 mod middleware;
 mod provider;
@@ -50,15 +51,16 @@ mod tool;
 pub use agent::{Agent, AnonymousAgent, Prompt, StructuredPrompt, agent};
 pub use config::{
     AiConfig, AnthropicConfig, AzureOpenAiConfig, DeepSeekConfig, EmbeddingsConfig, GeminiConfig, GroqConfig,
-    MistralConfig, OllamaConfig, OpenAiConfig, OpenRouterConfig, XaiConfig,
+    ImagesConfig, MistralConfig, OllamaConfig, OpenAiConfig, OpenRouterConfig, XaiConfig,
 };
 #[cfg(feature = "database")]
 pub use conversations::DatabaseConversationStore;
 pub use conversations::{Conversation, ConversationStore, MemoryConversationStore};
 pub use embeddings::{EmbeddingsResponse, PendingEmbeddings, embeddings};
 pub use error::Error;
-pub use fake::{Ai, Embedded, Prompted};
+pub use fake::{Ai, Embedded, ImagePrompted, Prompted};
 pub use files::{Attachment, Document, Image};
+pub use images::{GenerateImage, ImageQuality, ImageResponse, PendingImage, QueuedImage, StoreImage, image};
 pub use message::{Message, Role};
 pub use middleware::{AgentMiddleware, AgentPrompt, Middleware, Next};
 pub use provider::Provider;

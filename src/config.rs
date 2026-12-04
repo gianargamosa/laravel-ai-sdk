@@ -217,3 +217,16 @@ pub struct EmbeddingsConfig {
     #[env("AI_EMBEDDINGS_DIMENSIONS")]
     pub dimensions: Option<u32>,
 }
+
+/// Settings for [images](crate::image).
+#[derive(Debug, Clone, Section)]
+pub struct ImagesConfig {
+    /// The provider that generates images: `gemini`, `openai`, or `xai`. It uses that provider's
+    /// API key and URL.
+    #[env("AI_IMAGES_PROVIDER", default = "gemini")]
+    pub provider: String,
+
+    /// The model, when not the provider's default, such as `gemini-3-pro-image`.
+    #[env("AI_IMAGES_MODEL")]
+    pub model: Option<String>,
+}

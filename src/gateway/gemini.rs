@@ -243,7 +243,7 @@ pub(super) fn transcript(turns: &[Turn]) -> Vec<Value> {
         .collect()
 }
 
-fn attachment(file: &File) -> Value {
+pub(super) fn attachment(file: &File) -> Value {
     let kind = if file.is_image() { "image" } else { "document" };
 
     match &file.data {

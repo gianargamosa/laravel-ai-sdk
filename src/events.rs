@@ -16,7 +16,7 @@
 
 use laravel::event::Event;
 
-use crate::{AgentResponse, Provider, ToolCall, ToolResult};
+use crate::{AgentResponse, ImageResponse, Provider, ToolCall, ToolResult};
 
 /// A prompt is about to be sent.
 #[derive(Event, Debug, Clone)]
@@ -62,6 +62,34 @@ pub struct ToolInvoked {
 pub struct AgentFailedOver {
     pub invocation: u64,
     pub agent: &'static str,
+    /// The provider and model that failed.
+    pub provider: Provider,
+    pub model: String,
+    pub error: String,
+}
+
+/// An [image](crate::image) is about to be generated, once for each provider tried.
+#[derive(Event, Debug, Clone)]
+pub struct GeneratingImage {
+    pub invocation: u64,
+    pub provider: Provider,
+    pub model: String,
+    pub prompt: String,
+}
+
+/// An image was generated. The response names the provider and model that made it.
+#[derive(Event, Debug, Clone)]
+pub struct ImageGenerated {
+    pub invocation: u64,
+    pub prompt: String,
+    pub response: ImageResponse,
+}
+
+/// A provider was unavailable, so the image moves to the next
+/// [`failover`](crate::PendingImage::failover) provider.
+#[derive(Event, Debug, Clone)]
+pub struct ImageFailedOver {
+    pub invocation: u64,
     /// The provider and model that failed.
     pub provider: Provider,
     pub model: String,
