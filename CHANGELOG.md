@@ -7,6 +7,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Image generation with `ai::image`, through Gemini (Interactions API), OpenAI, and xAI (Images API): aspect ratios
+  with `square`, `portrait`, `landscape`, and `size`, `ImageQuality`, reference images as `Image` attachments,
+  `timeout`, and `failover`. An `ImageResponse` has the bytes, MIME type, usage, provider, and model, and stores itself
+  on a storage disk with `store`, `store_as`, `store_publicly`, and `store_publicly_as`.
+- `AI_IMAGES_PROVIDER` (Gemini by default) and `AI_IMAGES_MODEL`, in `ImagesConfig`.
+- `PendingImage::queue`, which pushes a `GenerateImage` job that generates and stores the image on a worker.
+- `Ai::fake` images: `image`, `image_using`, `prevent_stray_images`, `assert_image_generated`,
+  `assert_image_not_generated`, `assert_no_images_generated`, and `images`, recording `ImagePrompted` values.
+- `GeneratingImage`, `ImageGenerated`, and `ImageFailedOver` events, and `Error::UnsupportedImages`,
+  `Error::BlankImagePrompt`, and `Error::NoFakeImage`.
+
 ## [0.1.0] - 2026-12-04
 
 ### Added

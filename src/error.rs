@@ -65,6 +65,19 @@ pub enum Error {
     #[error("invalid embeddings input: {0}")]
     InvalidEmbeddingsInput(String),
 
+    /// The provider has no images API.
+    #[error("{0} doesn't generate images")]
+    UnsupportedImages(Provider),
+
+    /// The prompt for an image was blank.
+    #[error("a prompt is required to generate an image")]
+    BlankImagePrompt,
+
+    /// A faked [`Ai`](crate::Ai) was told to [prevent stray images](crate::Ai::prevent_stray_images)
+    /// and has no image left for the prompt.
+    #[error("the AI fake has no image left for the prompt {0:?}")]
+    NoFakeImage(String),
+
     #[error("the agent was still calling tools after {0} steps")]
     TooManySteps(u32),
 

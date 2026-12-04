@@ -701,7 +701,7 @@ impl<E: Into<laravel::Error>> From<E> for Attempt {
 }
 
 /// Rate limited (429), out of credits (402), or overloaded (503, and Anthropic's 529).
-fn is_unavailable(error: &laravel::Error) -> bool {
+pub(crate) fn is_unavailable(error: &laravel::Error) -> bool {
     matches!(
         error.downcast_ref::<Error>(),
         Some(Error::Api {
@@ -711,7 +711,7 @@ fn is_unavailable(error: &laravel::Error) -> bool {
     )
 }
 
-fn next_invocation() -> u64 {
+pub(crate) fn next_invocation() -> u64 {
     static INVOCATIONS: AtomicU64 = AtomicU64::new(1);
 
     INVOCATIONS.fetch_add(1, Ordering::Relaxed)
