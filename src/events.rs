@@ -16,7 +16,7 @@
 
 use laravel::event::Event;
 
-use crate::{AgentResponse, Provider, ToolCall, ToolResult};
+use crate::{AgentResponse, Provider, ToolCall, ToolResult, TranscriptionResponse};
 
 /// A prompt is about to be sent.
 #[derive(Event, Debug, Clone)]
@@ -66,4 +66,22 @@ pub struct AgentFailedOver {
     pub provider: Provider,
     pub model: String,
     pub error: String,
+}
+
+/// Audio is about to be [transcribed](crate::Transcription).
+#[derive(Event, Debug, Clone)]
+pub struct GeneratingTranscription {
+    pub invocation: u64,
+    pub provider: Provider,
+    pub model: String,
+    /// The language the audio was said to be in, if it was.
+    pub language: Option<String>,
+    pub diarize: bool,
+}
+
+/// Audio was transcribed. Has the same `invocation` as its [`GeneratingTranscription`].
+#[derive(Event, Debug, Clone)]
+pub struct TranscriptionGenerated {
+    pub invocation: u64,
+    pub response: TranscriptionResponse,
 }

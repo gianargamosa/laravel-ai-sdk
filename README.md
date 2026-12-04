@@ -30,6 +30,7 @@ Image generation, audio, reranking, provider vector stores, and Amazon Bedrock a
 - [Provider tools](#provider-tools)
 - [Structured output](#structured-output)
 - [Embeddings](#embeddings)
+- [Transcription](#transcription)
 - [Streaming](#streaming)
 - [Broadcasting and queueing](#broadcasting-and-queueing)
 - [Middleware](#middleware)
@@ -152,6 +153,8 @@ ANTHROPIC_API_KEY=sk-ant-...
 | `OPENROUTER_MODEL` | `openrouter/auto` | A model such as `anthropic/claude-sonnet-4.6`, or `openrouter/auto` to let OpenRouter pick. |
 | `XAI_API_KEY` | | |
 | `XAI_MODEL` | `grok-4-1-fast-reasoning` | |
+| `ELEVENLABS_API_KEY` | | ElevenLabs only [transcribes](#transcription). |
+| `ELEVENLABS_MODEL` | `scribe_v2` | Its speech-to-text model. |
 
 Every provider also reads a base URL (`ANTHROPIC_URL`, `OPENAI_URL`, `GROQ_URL`, and so on), for a proxy or a compatible gateway, and a `*_MAX_TOKENS` limit, which is left to the provider when unset (`AZURE_OPENAI_MAX_TOKENS` for Azure).
 
@@ -171,6 +174,7 @@ The crate talks to each provider's own API:
 | Ollama | Its OpenAI-compatible Chat Completions |
 | OpenRouter | Chat Completions |
 | xAI | Responses |
+| ElevenLabs | [Speech to text](https://elevenlabs.io/docs/api-reference/speech-to-text/convert), for [transcription](#transcription) only |
 
 ## Agents
 
@@ -489,6 +493,55 @@ A single request may also choose with `.provider(..)`, `.model(..)`, `.dimension
 
 `Ai::fake()` makes embeddings without a provider: by default a unit vector derived from each text, so equal texts get equal vectors. Pass `embed_using(|text| ..)` to choose them, such as to make two texts similar, and assert with `assert_embedded(|embedded| ..)`, `embedded()`, and `assert_nothing_embedded()`.
 
+## Transcription
+
+`Transcription` turns speech into text, from a file, a storage disk, bytes, or an upload:
+
+```rust
+use ai::Transcription;
+
+let transcript = Transcription::from_path("storage/app/calls/1234.mp3").language("en").await?;
+
+println!("{transcript}");
+```
+
+Build one with `from_path`, `from_storage`, `from_disk(disk, path)`, `from_bytes(bytes, mime)`, `from_base64(base64, mime)`, or `Transcription::from_upload(&file).await?`, which reads the upload at once, since uploads are deleted when the request ends. `.diarize()` splits the transcript into segments labelled with who spoke:
+
+```rust
+let transcript = Transcription::from_storage("calls/1234.mp3").diarize().await?;
+
+for segment in &transcript.segments {
+    println!("[{:.1}s] {}: {}", segment.start, segment.speaker, segment.text);
+}
+```
+
+The `TranscriptionResponse` has the `text` (it also displays as its text), `segments` (each with `speaker`, `text`, `start`, and `end` in seconds; empty unless diarized), the `language` if the provider detected or was told it, token `usage`, `audio_seconds` if reported, and the `provider` and `model`.
+
+| Provider | Endpoint | Default model |
+| --- | --- | --- |
+| OpenAI | [`/audio/transcriptions`](https://platform.openai.com/docs/api-reference/audio/createTranscription) | `gpt-transcribe`, or `gpt-4o-transcribe-diarize` to diarize |
+| Mistral | [`/audio/transcriptions`](https://docs.mistral.ai/api/endpoint/audio/transcriptions) | `voxtral-mini-transcribe-3-0` |
+| ElevenLabs | [`/speech-to-text`](https://elevenlabs.io/docs/api-reference/speech-to-text/convert) | `scribe_v2`, or `ELEVENLABS_MODEL` |
+
+| Variable | Default | |
+| --- | --- | --- |
+| `AI_TRANSCRIPTION_PROVIDER` | `openai` | `openai`, `mistral`, or `eleven` (`elevenlabs` works too). It uses that provider's key and URL. |
+| `AI_TRANSCRIPTION_MODEL` | The provider's | Such as `gpt-4o-transcribe` or `whisper-1`. |
+
+A single transcription may also choose with `.provider(..)`, `.model(..)`, and `.timeout(..)`. Other providers fail with `Error::UnsupportedTranscription`, and an OpenAI model that can't diarize with `Error::UnsupportedDiarization`. Mistral can't take a language while diarizing, so it's dropped then. Transcriptions dispatch `GeneratingTranscription` and `TranscriptionGenerated` [events](#events).
+
+`Ai::fake()` transcribes without a provider, and never reads the audio. Queue transcripts with `transcript(text)`, or compute them with `transcribe_using(|transcribed| ..)`. Otherwise the transcript is `Fake transcription text.`, unless `prevent_stray_transcriptions()` makes it fail with `Error::NoFakeTranscription`. A diarized fake transcript is one segment by `Speaker 1`. Assert with `assert_transcribed(|transcribed| ..)`, `assert_not_transcribed(..)`, `transcriptions()`, and `assert_nothing_transcribed()`; each `Transcribed` has the `audio`, `language`, `is_diarized()`, `provider`, and `model`:
+
+```rust
+let ai = app.swap(Ai::fake().transcript("Please call me back."));
+
+app.post("/voice-notes").attach("audio", Attachment::from_path("tests/fixtures/note.mp3")).await.assert_ok();
+
+ai.assert_transcribed(|transcribed| transcribed.audio.name() == Some("note.mp3") && !transcribed.is_diarized());
+```
+
+Queueing a transcription, as laravel/ai's `queue()->then(..)` does, isn't ported yet: queue your own job and transcribe in it.
+
 ## Streaming
 
 Call `stream()` instead of awaiting the prompt to receive the reply as it's written. The stream yields `StreamEvent`s:
@@ -613,6 +666,7 @@ Prompts dispatch events from `ai::events`, for logging, tracking usage, or audit
 | `AgentPrompted` | A prompt was answered, with the `AgentResponse`. |
 | `InvokingTool`, `ToolInvoked` | A tool is about to run, and ran, with its call and result. |
 | `AgentFailedOver` | A provider was unavailable, so the prompt moves to the next. |
+| `GeneratingTranscription`, `TranscriptionGenerated` | Audio is about to be [transcribed](#transcription), and was, with the `TranscriptionResponse`. |
 
 Each has the agent's type name in `agent`, and every event of one prompt has the same `invocation`. Listen as for any event:
 
@@ -682,8 +736,12 @@ match SupportAgent.prompt(question).await {
 | `InvalidStructuredOutput` | A structured prompt's reply doesn't match its type. |
 | `UnsupportedEmbeddings` | The embeddings provider doesn't make embeddings. |
 | `InvalidEmbeddingsInput` | An input to `ai::embeddings` is blank. |
+| `UnsupportedTranscription`, `UnsupportedDiarization` | The provider doesn't transcribe, or the model can't diarize. |
+| `EmptyAudio` | The audio to transcribe is empty. |
+| `UnsupportedPrompts` | The provider doesn't answer prompts, such as ElevenLabs. |
 | `TooManySteps` | The model was still calling tools after `max_steps()` requests. |
 | `NoFakeResponse` | A faked `Ai` ran out of replies. |
+| `NoFakeTranscription` | A faked `Ai` that prevents stray transcriptions ran out of transcripts. |
 
 ## Testing
 
@@ -717,6 +775,7 @@ async fn support_answers_questions(app: Application) {
 | `assert_prompted_count(n)` | Exactly `n` prompts. |
 | `assert_nothing_prompted()` | No prompts. |
 | `embed_using(\|text\| ..)`, `assert_embedded(\|embedded\| ..)`, `embedded()`, `assert_nothing_embedded()` | [Embeddings](#embeddings). |
+| `transcript(text)`, `transcribe_using(\|transcribed\| ..)`, `prevent_stray_transcriptions()`, `assert_transcribed(\|transcribed\| ..)`, `assert_not_transcribed(..)`, `transcriptions()`, `assert_nothing_transcribed()` | [Transcription](#transcription). |
 
 Streamed prompts work with the fake too. They yield the reply as a single `TextDelta`, then `Finished`. The fake doesn't run tools.
 

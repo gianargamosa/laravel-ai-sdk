@@ -39,11 +39,14 @@ pub enum Provider {
     OpenRouter,
     /// xAI's Grok, through the Responses API.
     Xai,
+    /// ElevenLabs, which only [transcribes](crate::Transcription) audio.
+    #[serde(rename = "eleven")]
+    ElevenLabs,
 }
 
 impl Provider {
     /// Every provider, in the order the crate lists them.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Anthropic,
         Self::OpenAi,
         Self::Gemini,
@@ -54,6 +57,7 @@ impl Provider {
         Self::Ollama,
         Self::OpenRouter,
         Self::Xai,
+        Self::ElevenLabs,
     ];
 
     /// The name `AI_PROVIDER` uses for this provider.
@@ -69,6 +73,7 @@ impl Provider {
             Self::Ollama => "ollama",
             Self::OpenRouter => "openrouter",
             Self::Xai => "xai",
+            Self::ElevenLabs => "eleven",
         }
     }
 
@@ -91,7 +96,11 @@ impl FromStr for Provider {
     type Err = Error;
 
     fn from_str(name: &str) -> Result<Self, Self::Err> {
-        let name = name.trim().to_ascii_lowercase();
+        let name = match name.trim().to_ascii_lowercase() {
+            // laravel/ai calls it `eleven`, but people write the company's name.
+            name if name == "elevenlabs" => "eleven".to_owned(),
+            name => name,
+        };
 
         Self::ALL
             .into_iter()

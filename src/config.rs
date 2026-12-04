@@ -217,3 +217,31 @@ pub struct EmbeddingsConfig {
     #[env("AI_EMBEDDINGS_DIMENSIONS")]
     pub dimensions: Option<u32>,
 }
+
+/// Settings for ElevenLabs, which only [transcribes](crate::Transcription) audio.
+#[derive(Debug, Clone, Section)]
+pub struct ElevenLabsConfig {
+    #[env("ELEVENLABS_API_KEY")]
+    pub key: Option<String>,
+
+    #[env("ELEVENLABS_URL", default = "https://api.elevenlabs.io/v1")]
+    pub url: String,
+
+    /// The speech-to-text model transcriptions use unless they, or `AI_TRANSCRIPTION_MODEL`,
+    /// choose one.
+    #[env("ELEVENLABS_MODEL", default = "scribe_v2")]
+    pub model: String,
+}
+
+/// Settings for [transcription](crate::Transcription).
+#[derive(Debug, Clone, Section)]
+pub struct TranscriptionConfig {
+    /// The provider that transcribes audio: `openai`, `mistral`, or `eleven`. It uses that
+    /// provider's API key and URL.
+    #[env("AI_TRANSCRIPTION_PROVIDER", default = "openai")]
+    pub provider: String,
+
+    /// The model, when not the provider's default, such as `gpt-4o-transcribe`.
+    #[env("AI_TRANSCRIPTION_MODEL")]
+    pub model: Option<String>,
+}
