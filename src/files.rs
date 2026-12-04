@@ -1,4 +1,6 @@
-//! Images and documents to attach to a prompt or a message.
+//! Images and documents to attach to a prompt or a message, and to store with the provider.
+
+mod stored;
 
 use std::path::{Path, PathBuf};
 
@@ -7,6 +9,9 @@ use base64::engine::general_purpose::STANDARD;
 use laravel::http::UploadedFile;
 use laravel::storage;
 use serde::{Deserialize, Serialize};
+
+pub(crate) use self::stored::default_provider;
+pub use self::stored::{ProviderRequest, StoredFile, Upload, delete, fake_id, get, put};
 
 /// The image types every provider reads. Other uploads are sent as documents.
 const IMAGE_TYPES: [&str; 4] = ["image/jpeg", "image/png", "image/gif", "image/webp"];

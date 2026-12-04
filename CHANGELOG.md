@@ -7,6 +7,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Files: `ai::files::put`, `get`, and `delete` (and `Attachment::put`) store files with OpenAI, Anthropic, and Gemini,
+  returning a `StoredFile` to attach to prompts by id. Any attachment can be stored: paths, storage disks, URLs,
+  bytes, strings, and uploads. Gemini uploads use its resumable protocol.
+- Vector stores: `ai::stores::create`, `get`, and `delete` manage OpenAI's vector stores and Gemini's file search
+  stores, whose ids `FileSearch` takes. `Store::add` uploads or takes a stored file, with metadata for
+  `FileSearch::filter`, and returns a `StoreDocument`; `Store::remove` removes one, optionally deleting its file.
+- `Ai::fake()` fakes files and stores, with `assert_file_stored`, `assert_file_deleted`, `assert_store_created`,
+  `assert_store_deleted`, `assert_added`, `assert_removed`, and their negative and "nothing" variants.
+- Events for files and stores: `StoringFile`, `FileStored`, `FileDeleted`, `CreatingStore`, `StoreCreated`,
+  `StoreDeleted`, `AddingFileToStore`, `FileAddedToStore`, `RemovingFileFromStore`, and `FileRemovedFromStore`.
+- `Error::UnsupportedFiles` and `Error::UnsupportedStores` for providers without them.
+
 ## [0.1.0] - 2026-12-04
 
 ### Added

@@ -65,6 +65,14 @@ pub enum Error {
     #[error("invalid embeddings input: {0}")]
     InvalidEmbeddingsInput(String),
 
+    /// The provider doesn't store files, or `ai::files` can't reach its file API yet.
+    #[error("{0} doesn't store files")]
+    UnsupportedFiles(Provider),
+
+    /// The provider has no vector stores, or `ai::stores` can't reach them yet.
+    #[error("{0} doesn't have vector stores")]
+    UnsupportedStores(Provider),
+
     #[error("the agent was still calling tools after {0} steps")]
     TooManySteps(u32),
 
