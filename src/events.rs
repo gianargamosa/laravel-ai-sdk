@@ -16,7 +16,7 @@
 
 use laravel::event::Event;
 
-use crate::{AgentResponse, Provider, ToolCall, ToolResult};
+use crate::{AgentResponse, Provider, RerankingPrompt, RerankingResponse, ToolCall, ToolResult};
 
 /// A prompt is about to be sent.
 #[derive(Event, Debug, Clone)]
@@ -66,4 +66,20 @@ pub struct AgentFailedOver {
     pub provider: Provider,
     pub model: String,
     pub error: String,
+}
+
+/// Documents are about to be [reranked](crate::reranking). The prompt names the provider and
+/// model.
+#[derive(Event, Debug, Clone)]
+pub struct Reranking {
+    pub invocation: u64,
+    pub prompt: RerankingPrompt,
+}
+
+/// Documents were reranked.
+#[derive(Event, Debug, Clone)]
+pub struct Reranked {
+    pub invocation: u64,
+    pub prompt: RerankingPrompt,
+    pub response: RerankingResponse,
 }

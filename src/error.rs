@@ -14,7 +14,7 @@ pub enum Error {
     /// `AI_PROVIDER` names a provider this crate doesn't support.
     #[error(
         "unknown AI provider `{0}`, expected anthropic, openai, gemini, deepseek, azure, groq, mistral, ollama, \
-         openrouter, or xai"
+         openrouter, xai, cohere, or jina"
     )]
     UnknownProvider(String),
 
@@ -64,6 +64,19 @@ pub enum Error {
     /// The inputs to embed were empty, or one was blank.
     #[error("invalid embeddings input: {0}")]
     InvalidEmbeddingsInput(String),
+
+    /// The provider has no text API, so agents can't be prompted through it.
+    #[error("{0} can't answer prompts, only rerank documents")]
+    UnsupportedText(Provider),
+
+    /// The provider has no reranking API.
+    #[error("{0} doesn't rerank")]
+    UnsupportedReranking(Provider),
+
+    /// The documents to rerank were empty or one was blank, the query was blank, or the limit
+    /// was zero.
+    #[error("invalid reranking input: {0}")]
+    InvalidRerankingInput(String),
 
     #[error("the agent was still calling tools after {0} steps")]
     TooManySteps(u32),

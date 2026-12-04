@@ -7,6 +7,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Reranking, ported from laravel/ai: `ai::reranking(documents).rerank(query)` returns a `RerankingResponse` of
+  `RankedDocument`s (document, score, and original index), most relevant first, with `.limit()`, `.provider()`,
+  `.model()`, and `.timeout()`. Cohere (Rerank API v2) and Jina (Reranker API) are new `Provider` variants for
+  reranking only, configured with `COHERE_*` and `JINA_*` `API_KEY`, `URL`, and `MODEL` variables, and
+  `AI_RERANKING_PROVIDER` picks the default, Cohere unless set. Prompting an agent through either fails with
+  `Error::UnsupportedText`.
+- `Ai::fake` reranks with queued (`rank`) or computed (`rerank_using`) rankings, and asserts with
+  `assert_reranked`, `assert_not_reranked`, `reranked`, and `assert_nothing_reranked`.
+- `Reranking` and `Reranked` events.
+
 ## [0.1.0] - 2026-12-04
 
 ### Added
